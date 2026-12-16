@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Table QR Codes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+  <header><h1>Midnight Stories - Scan to Order</h1></header>
+  <main><div id="codes" class="grid"></div></main>
+  <script>
+    async function start() {
+      const info = await (await fetch("/api/info")).json();
+      for (let t = 1; t <= info.tables; t++) {
+        const link = `${info.address}/?table=${t}`;
+        const card = document.createElement("div");
+        card.className = "card center";
+        card.innerHTML = `<h3>Table ${t}</h3><div class="qr"></div><p><small>${link}</small></p>`;
+        document.getElementById("codes").appendChild(card);
+        new QRCode(card.querySelector(".qr"), { text: link, width: 180, height: 180 });
+      }
+    }
+    start();
+  </script>
+</body>
+</html>

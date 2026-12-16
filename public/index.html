@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Midnight Stories - Order</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="hero">
+    <img src="/images/logo.jpg" alt="Midnight Stories">
+    <br><span class="badge" id="title">Welcome</span>
+  </div>
+  <nav id="nav"></nav>
+  <main>
+    <div id="status"></div>
+    <div id="menu"></div>
+  </main>
+  <div id="message"></div>
+  <div class="bar" id="bar">
+    <span><b id="total">₹0</b><br><small id="count">0 items</small></span>
+    <button id="order" disabled>Place Order</button>
+  </div>
+  <script>
+    // The table number comes from the QR code link, for example /?table=3
+    const table = Number(new URLSearchParams(location.search).get("table"));
+    const $ = (id) => document.getElementById(id);
+    let menu = [];
+    const cart = {};        // item id -> quantity
+    const myOrders = [];    // order numbers placed from this phone
+
+    // Buttons shown inside one food card
+    function controls(id) {
+      return cart[id]
+        ? `<button onclick="change(${id}, -1)">-</button><b>${cart[id]}</b><button onclick="change(${id}, 1, this)">+</button>`
+        : `<button onclick="change(${id}, 1, this)">Add +</button>`;
+    }
+
+    function showMenu() {
+      const categories = [...new Set(menu.map((m) => m.category))];
+      // Combo offers come first
+      categories.unshift(categories.pop());
+      $("nav").innerHTML = categories.map((c, i) => `<button onclick="$('s${i}').scrollIntoView()">${c}</button>`).join("");
+      $("menu").innerHTML = categories.map((c, i) => `
+        <section id="s${i}">
+          <h2>${c}</h2>
+          <div class="items">${menu.filter((m) => m.category === c).map((m) => `
+            <div class="food ${c === "Combo Offers" ? "combo" : ""}">
+              <div class="pics">${m.images.map((src) => `<img src="${src}" alt="${m.name}">`).join("")}</div>
+              <div class="info">
+                <b>${m.name}</b>
+                <div class="price">₹${m.price}</div>
+                <div class="qty" id="q${m.id}">${controls(m.id)}</div>
+              </div>
+            </div>`).join("")}
+          </div>
+        </section>`).join("");
+
+      // Fade each card in when it scrolls into view
+      const watcher = new IntersectionObserver((entries) => entries.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add("show"); watcher.unobserve(e.target); }
+      }));
+      document.querySelectorAll(".food").forEach((card) => watcher.observe(card));
+    }
+
+    // Small picture that flies into the cart
+    function fly(button) {
+      const image = button.closest(".food").querySelector("img");
+      const from = button.getBoundingClientRect();
+      const copy = image.cloneNode();
+      copy.className = "fly";
+      copy.style.left = from.left + "px";
+      copy.style.top = from.top - 30 + "px";
+      document.body.appendChild(copy);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        Object.assign(copy.style, { left: "30px", top: innerHeight - 70 + "px", width: "20px", height: "20px", opacity: "0.2" });
+      }));
+      setTimeout(() => copy.remove(), 750);
+    }
+
+    function updateBar() {
+      const total = menu.reduce((sum, m) => sum + m.price * (cart[m.id] || 0), 0);
+      const count = Object.values(cart).reduce((sum, q) => sum + q, 0);
+      $("total").textContent = "₹" + total;
+      $("count").textContent = count + " items";
+      $("order").disabled = count === 0;
+      $("bar").classList.remove("pop");
+      void $("bar").offsetWidth;   // restarts the animation
+      $("bar").classList.add("pop");
+    }
+
+    function change(id, by, button) {
+      if (button) fly(button);
+      cart[id] = Math.min(20, Math.max(0, (cart[id] || 0) + by));
+      if (!cart[id]) delete cart[id];
+      $("q" + id).innerHTML = controls(id);
+      updateBar();
+    }
+
+    function toast(text) {
+      $("message").textContent = text;
+      setTimeout(() => $("message").textContent = "", 3000);
+    }
+
+    $("order").onclick = async () => {
+      const items = Object.entries(cart).map(([id, q]) => ({ id: Number(id), quantity: q }));
+      $("order").disabled = true;
+      try {
+        const res = await fetch("/api/order", { method: "POST", body: JSON.stringify({ table, items }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        myOrders.push(data.number);
+        for (const id in cart) { delete cart[id]; $("q" + id).innerHTML = controls(Number(id)); }
+        updateBar();
+        toast("🎉 Order sent to the kitchen!");
+        await checkStatus();
+        scrollTo(0, 0);
+      } catch {
+        toast("Order failed. Please try again.");
+        updateBar();
+      }
+    };
+
+    async function checkStatus() {
+      const stages = ["New", "Preparing", "Served"];
+      let html = "";
+      for (const number of myOrders) {
+        const data = await (await fetch("/api/status?number=" + number)).json();
+        const now = stages.indexOf(data.status);
+        html += `<div class="card" style="animation:none">Your order #${number}
+          <div class="steps">${["Received", "Preparing", "Served"].map((s, i) => `<span class="${i <= now ? "on" : ""}">${s}</span>`).join("")}</div></div>`;
+      }
+      $("status").innerHTML = html;
+    }
+
+    async function start() {
+      if (!Number.isInteger(table) || table < 1 || table > 5) {
+        $("nav").hidden = $("bar").hidden = true;
+        $("menu").innerHTML = "<p class='center'>Please scan the QR code on your table.</p>";
+        return;
+      }
+      $("title").textContent = "🌙 Table " + table;
+      menu = await (await fetch("/api/menu")).json();
+      showMenu();
+      setInterval(checkStatus, 3000);
+    }
+    start();
+  </script>
+</body>
+</html>

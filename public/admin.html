@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Midnight Stories - Admin</title>
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .tabs { display: flex; gap: 10px; justify-content: center; margin-bottom: 16px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .stats b { display: block; font-size: 28px; color: var(--gold); }
+    .scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #44372e; vertical-align: top; }
+    th { color: var(--gold); }
+  </style>
+</head>
+<body>
+  <header><h1>Midnight Stories - Admin</h1></header>
+  <main>
+    <div id="login" class="card center">
+      <input id="password" type="password" placeholder="Admin password">
+      <button id="enter">Login</button>
+      <p id="error"></p>
+    </div>
+    <div id="panel" hidden>
+      <div class="tabs">
+        <button id="liveTab">Live Orders</button>
+        <button id="historyTab">Sales History</button>
+      </div>
+      <div id="live" class="grid"></div>
+      <div id="history" hidden>
+        <div class="card">
+          Date: <input id="date" type="date">
+          <button id="all">All dates</button>
+          <button id="download">Download CSV</button>
+        </div>
+        <div id="stats" class="stats"></div>
+        <div class="card scroll" id="records"></div>
+      </div>
+    </div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let password = "", orders = [], last = "", timer;
+
+    const day = (o) => new Date(o.createdAt).toLocaleDateString("en-CA");      // 2026-12-17
+    const date = (iso) => new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+    const time = (iso) => iso ? new Date(iso).toLocaleTimeString("en-IN") : "-";
+    const items = (o) => o.items.map((i) => `${i.quantity} x ${i.name} (₹${i.price})`);
+    const selected = () => orders.filter((o) => !$("date").value || day(o) === $("date").value);
+
+    async function load() {
+      const res = await fetch("/api/orders", { headers: { "x-password": password } });
+      if (!res.ok) return $("error").textContent = "Wrong password";
+      $("login").hidden = true;
+      $("panel").hidden = false;
+      if (!timer) timer = setInterval(load, 3000);   // check every 3 seconds
+      const text = await res.text();
+      if (text === last) return;                     // redraw only when something changed
+      last = text;
+      orders = JSON.parse(text);
+      showLive();
+      showHistory();
+    }
+
+    function showLive() {
+      const open = orders.filter((o) => o.status !== "Served").reverse();
+      $("live").innerHTML = !open.length ? "<p>Waiting for orders...</p>" : open.map((o) => `
+        <div class="card">
+          <h2>Table ${o.table} - Order #${o.number}</h2>
+          <small>${date(o.createdAt)}, ${time(o.createdAt)}</small>
+          <p>${items(o).join("<br>")}</p>
+          <p><b>Total: ₹${o.total}</b><br>Status: <b>${o.status}</b></p>
+          ${o.status === "New"
+            ? `<button onclick="update(${o.number}, 'Preparing')">Accept</button>`
+            : `<button onclick="update(${o.number}, 'Served')">Served</button>`}
+        </div>`).join("");
+    }
+
+    function showHistory() {
+      const list = selected();
+      const sold = list.filter((o) => o.status === "Served");     // a sale counts once served
+      const sales = sold.reduce((sum, o) => sum + o.total, 0);
+      const count = {};
+      sold.forEach((o) => o.items.forEach((i) => count[i.name] = (count[i.name] || 0) + i.quantity));
+      const best = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
+
+      $("stats").innerHTML = [["Total sales", "₹" + sales], ["Orders served", sold.length],
+        ["Pending orders", list.length - sold.length], ["Best seller", best ? best[0] : "-"]]
+        .map(([name, value]) => `<div class="card">${name}<b>${value}</b></div>`).join("");
+
+      $("records").innerHTML = !list.length ? "No orders for this date." : `
+        <table>
+          <tr><th>Order</th><th>Date</th><th>Ordered</th><th>Served</th><th>Table</th><th>Items</th><th>Total</th><th>Status</th></tr>
+          ${list.slice().reverse().map((o) => `
+            <tr><td>#${o.number}</td><td>${date(o.createdAt)}</td><td>${time(o.createdAt)}</td><td>${time(o.servedAt)}</td>
+            <td>${o.table}</td><td>${items(o).join("<br>")}</td><td>₹${o.total}</td><td>${o.status}</td></tr>`).join("")}
+        </table>`;
+    }
+
+    // CSV files open in Excel or Numbers
+    $("download").onclick = () => {
+      const rows = [["Order", "Date", "Ordered", "Served", "Table", "Items", "Total", "Status"],
+        ...selected().map((o) => [o.number, date(o.createdAt), time(o.createdAt), time(o.servedAt), o.table, items(o).join("; "), o.total, o.status])];
+      const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
+      link.download = "sales-history.csv";
+      link.click();
+    };
+
+    async function update(number, status) {
+      await fetch("/api/orders", { method: "POST", headers: { "x-password": password }, body: JSON.stringify({ number, status }) });
+      load();
+    }
+
+    function openTab(name) {
+      $("live").hidden = name !== "live";
+      $("history").hidden = name !== "history";
+    }
+    $("liveTab").onclick = () => openTab("live");
+    $("historyTab").onclick = () => openTab("history");
+    $("date").onchange = showHistory;
+    $("all").onclick = () => { $("date").value = ""; showHistory(); };
+    $("enter").onclick = () => { password = $("password").value; load(); };
+  </script>
+</body>
+</html>
